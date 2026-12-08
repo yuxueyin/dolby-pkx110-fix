@@ -8,8 +8,8 @@ tab=$(printf '\t')
 show() { echo "—— $1"; cat "$2" 2>/dev/null || echo '（无记录）'; }
 echo '【当前状态】'
 if is_active; then echo '本次开机：已启用'; else echo "本次开机：未启用。$(cat "$P/skip" 2>/dev/null)"; fi
-problem=$(nomount_problem)
-echo "NoMount：${problem:-正常}"
+problem=$(hybrid_problem)
+echo "Hybrid Mount：${problem:-正常}"
 for s in hwservicemanager mio-dolby-hidl mio-dolby-dms mio-dolby-codec vendor.audio-hal-aidl audioserver; do
     echo "$s：$(getprop init.svc.$s)"
 done
@@ -28,7 +28,7 @@ sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 while IFS="$tab" read -r source target stock ours label; do
     if [ "$(sha "$target")" != "$ours" ]; then way='没有替换'
     elif grep -qF " $target " /proc/1/mountinfo; then way='已替换（挂载）'
-    else way='已替换（NoMount 规则）'; fi
+    else way='内容已替换，未找到对应挂载点'; fi
     echo "清单 ${target##*/}：$way"
 done < "$M/early/vintf.tsv"
 if [ "$(conf FREEZE_OPLUS)" = 1 ]; then echo '音效中心：设置为停用'; else echo '音效中心：设置为不停用'; fi

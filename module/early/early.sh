@@ -6,11 +6,13 @@ T=/dev/.mio_dolby
 exec > "$P/early.log" 2>&1
 tab=$(printf '\t')
 boot=$(cat /proc/sys/kernel/random/boot_id)
-rm -f "$P/bound" "$P/skip"
+rm -f "$P/bound" "$P/ready" "$P/skip"
 skip() { echo "SKIP $*"; echo "$*" > "$P/skip"; exit 0; }
 block() { echo "BLOCK $*"; echo "$*" > "$P/blocked"; sync; echo "$*" > "$P/skip"; exit 0; }
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 label_of() { stat -c %C "$1" 2>/dev/null; }
+
+[ -n "$boot" ] || skip '读不到本次开机标识'
 
 # 充电、恢复、工厂模式不算一次开机，也不生效
 mode=$(getprop ro.bootmode)
@@ -50,7 +52,7 @@ echo "started $((count+1))" > "$P/boot_try.tmp" && mv -f "$P/boot_try.tmp" "$P/b
 
 # 从这里开始，失败都要撤回，并把计数还原
 undo() {
-    while read -r done_target; do umount "$done_target"; done < "$P/bound.tmp"
+    while read -r done_target; do umount "$done_target" || umount -l "$done_target"; done < "$P/bound.tmp"
     umount -l "$T" 2>/dev/null
     rmdir "$T" 2>/dev/null
     if [ "$count" = 0 ]; then rm -f "$P/boot_try"; else echo "completed $count" > "$P/boot_try"; fi
@@ -68,7 +70,7 @@ while IFS="$tab" read -r source target stock ours label; do
     cp "$P/$source" "$copy" && chown 0:0 "$copy" && chmod 0644 "$copy" && chcon "$label" "$copy" || undo "准备清单失败：$target"
     [ "$(sha "$copy")" = "$ours" ] && [ "$(label_of "$copy")" = "$label" ] || undo "清单副本不对：$target"
 done < "$P/vintf.tsv"
-mount -o remount,ro "$T" || echo 'WARN 内存盘未能改为只读'
+mount -o remount,ro "$T" || undo '无法将清单内存盘设为只读'
 n=0
 while IFS="$tab" read -r source target stock ours label; do
     n=$((n+1))
@@ -78,7 +80,6 @@ while IFS="$tab" read -r source target stock ours label; do
 done < "$P/vintf.tsv"
 echo "$boot" > "$P/bound.new" && mv -f "$P/bound.new" "$P/bound" && sync
 [ "$(cat "$P/bound" 2>/dev/null)" = "$boot" ] || { rm -f "$P/bound"; undo '无法记录替换结果'; }
-umount -l "$T"
-rmdir "$T" 2>/dev/null
+# Hybrid Mount 可能覆盖上层目录。保留只读副本到 gate 检查完成。
 rm -f "$P/bound.tmp"
 echo "ACTIVE $(cat /proc/uptime)"

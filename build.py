@@ -1,5 +1,6 @@
-# 从原模块压缩包生成 PJZ110 / NoMount 版。用法：python build.py
+# 从原模块压缩包生成 PKX110 / Hybrid Mount 版。用法：python build.py
 import hashlib, os, re, shutil, struct, sys, zipfile
+from xml.etree import ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, 'patch'))
 sys.dont_write_bytecode = True
@@ -8,11 +9,13 @@ SRC = os.path.join(HERE, '一加13官方c17103杜比全景+解码器_KSU_1.zip')
 SRC_SHA = '6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d'
 MOD = os.path.join(HERE, 'module')
 DIST = os.path.join(HERE, 'dist')
-STOCK = {  # 2026-12-02 从 PJZ110_17.0.1.202(CN01) 读到的原文件校验值
+STOCK = {  # PKX110_17.0.1.201(CN01)
     '/system_ext/etc/vintf/manifest.xml': '9e43a7c680edb0fb0da3fbe18ae72ccc77ecf7b189e319bb777fe339ba40d9ee',
     '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml': '287c7bb198db160e2f2f43f2ad8e252e45994232b9e49defeb7f435de00592e0',
-    '/odm/etc/audio_effects_config.xml': 'f80ad6eff3f9ea5de7e7500ba8159df2d02052b37d031d8f35e1475603664eea',
+    '/odm/etc/audio_effects_config.xml': '37af5eebd03e7880672285150e0e5a8d522a23b0db2c8b9648d74bc1f5fb15e3',
 }
+AUDIO_EFFECTS = '/odm/etc/audio_effects_config.xml'
+EFFECTS_INPUT = os.path.join(HERE, 'stock', 'odm-audio_effects_config.xml')
 VINTF = [
     ('vintf/system_ext.xml', 'early/vintf/system_ext/etc/vintf/manifest.xml', '/system_ext/etc/vintf/manifest.xml', 'u:object_r:system_file:s0'),
     ('vintf/clearkey.xml', 'early/vintf/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', '/vendor/etc/vintf/manifest/android.hardware.drm-service.clearkey.xml', 'u:object_r:vendor_configs_file:s0'),
@@ -74,10 +77,7 @@ PATCHED = {  # 打完补丁后应有的校验值，见 patch/patch_libs.py
     patch_libs.DMSHAL: '53b86a55f9a43dd7fdf0cdf4441db5746d7e7102a2bba1e1b97f74fe8b320e04',  # 解码器问设备时，答案从 HIDL 管理服务取；空间音频在处理双声道时不加环绕
     AC4DEC: '41144818e64deae1fba833a4c6fb93fcdf2b96609604ad0eff66e558383ff6d4',  # AC4 调自己的初始化函数；支持 5.1 及 7.1.4（12 声道对象渲染）；AC4_IMS 开关；仅对 IMS 生效的实时 Q28 Biquad 调音（debug.mio.dolby.ac4tune=1..3）
 }
-# NoMount 给新建的目录不会更新上级目录的链接数，检测软件能据此看出 /system_ext/lib64 和 /vendor/etc 被改过。
-# 所以不再新建目录：解码器的库直接放进 /system_ext/lib64（PJZ110 上没有同名文件），
-# /vendor/etc/dolby 不再放，改读 /odm/etc/dolby 里同一份配置（原系统就有这个目录）。
-# 杜比 App 同理：不再新建 LunarisDolby 目录，APK 直接放进 /system_ext/priv-app。
+# 沿用已校验的上游库布局。PKX110 没有同名解码库，原有 /odm/etc/dolby 可容纳 DAX 配置。
 # 用 build_app.py 生成的版本（加了“通知显示音频信息”），签名是 app/sign 里的。
 APP = os.path.join(HERE, 'app', 'out')
 APK_OLD, APK_NEW = 'system/system_ext/priv-app/LunarisDolby/LunarisDolby.apk', 'system/system_ext/priv-app/LunarisDolby.apk'
@@ -198,6 +198,35 @@ def patched(name, lib):
     assert sha(new) == PATCHED[name] and len(new) == len(lib), (name, sha(new))
     return new
 
+def merge_effects(dolby):
+    with open(EFFECTS_INPUT, 'rb') as f:
+        stock = f.read()
+    assert sha(stock) == STOCK[AUDIO_EFFECTS], 'PKX110 原厂音效配置与适配版本不同'
+    namespace = '{http://schemas.android.com/audio/audio_effects_conf/v2_0}'
+    original, additions = ET.fromstring(stock), ET.fromstring(dolby)
+    assert original.tag == additions.tag == namespace + 'audio_effects_conf'
+    results = stock
+    for section, tag, name in (('libraries', 'library', 'dolby_dap_lab'),
+                               ('effects', 'effect', 'dap')):
+        existing = original.find(namespace + section)
+        source = additions.find(namespace + section)
+        matches = [entry for entry in source if entry.tag == namespace + tag and entry.get('name') == name]
+        assert len(matches) == 1, name
+        addition = matches[0]
+        assert not any(entry.get('name') == name for entry in existing), name
+        if tag == 'effect':
+            uuid = addition.attrib['uuid'].lower()
+            assert not any(entry.get('uuid', '').lower() == uuid for entry in original.iter()), uuid
+            assert addition.attrib['library'] == 'dolby_dap_lab'
+        else:
+            assert addition.attrib['path'] == 'libswdapaidl.so'
+        end = ('    </' + section + '>').encode()
+        assert results.count(end) == 1, section
+        entry = ET.tostring(ET.Element(tag, addition.attrib), encoding='utf-8')
+        results = results.replace(end, b'        ' + entry + b'\n' + end)
+    ET.fromstring(results)
+    return results
+
 def main():
     raw = open(SRC, 'rb').read()
     assert sha(raw) == SRC_SHA, '原压缩包已变化'
@@ -229,6 +258,7 @@ def main():
         assert sha(b) == h, s
         if s.startswith(DROP): continue
         if s == CODECS: b = slim_codecs(b.decode()).encode()
+        if target == AUDIO_EFFECTS: b = merge_effects(b)
         if s in PATCHED: b = patched(s, b); done.add(s)
         if s in TEXT_FIX: b = fix_text(s, b); done.add(s)
         mode, label = labels[s]
@@ -250,7 +280,7 @@ def main():
         b = z.read(src); out['early/' + name] = b
         v += f'{name}\t{target}\t{STOCK[target]}\t{sha(b)}\t{label}\n'
     out['early/vintf.tsv'] = v.encode()
-    out['stock.conf'] = f"EFFECTS_STOCK={STOCK['/odm/etc/audio_effects_config.xml']}\nEFFECTS_OURS={sha(out['system/odm/etc/audio_effects_config.xml'])}\n".encode()
+    out['stock.conf'] = f"EFFECTS_STOCK={STOCK[AUDIO_EFFECTS]}\nEFFECTS_OURS={sha(out['system' + AUDIO_EFFECTS])}\n".encode()
     out['stock.conf'] += f'PLAYER_STOCK={PLAYER_SHA}\n'.encode()
     out['stock.conf'] += f'NUPLAYER_STOCK={NUPLAYER_SHA}\n'.encode()
     out['player.tsv'] = player_rows()

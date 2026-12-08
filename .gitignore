@@ -8,6 +8,7 @@ dist/
 app/out/LunarisDolby.apk
 app/out/audioinfo
 app/out/quiet.dex
+app/out/sha256.txt
 app/build/
 
 # Patch build intermediates & patched proprietary .so copies

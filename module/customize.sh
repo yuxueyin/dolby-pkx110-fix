@@ -6,21 +6,25 @@ M="$MODPATH"
 [ "$KSU" = true ] || abort '只支持 KernelSU'
 /data/adb/ksud initrc --help >/dev/null 2>&1 || abort '这个 KernelSU 不支持 initrc'
 [ -x "$BB" ] || abort '缺少 KernelSU busybox'
-[ "$(getprop ro.product.model)" = PJZ110 ] || abort '只支持一加 13（PJZ110）'
+[ "$(getprop ro.product.model)" = PKX110 ] || abort '只支持 PKX110'
 [ "$(getprop ro.build.version.sdk)" = 37 ] || abort '只支持 Android 17'
 [ ! -d "/data/adb/modules/$OLD_ID" ] || abort '请先卸载原来的杜比模块并重启'
 [ ! -d "/data/adb/modules/$TEST_ID" ] || abort '请先卸载之前的测试版（dolby_pjz110_nm）并重启'
-problem=$(nomount_problem)
-[ -z "$problem" ] || abort "NoMount 不可用：$problem"
+[ ! -d "/data/adb/modules/$UPSTREAM_ID" ] || abort '请先卸载 PJZ110 版并重启'
+problem=$(hybrid_problem)
+[ -z "$problem" ] || abort "Hybrid Mount 不可用：$problem"
 [ -d /metadata ] || abort '没有 /metadata 分区'
 
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
-# 解码器的库直接放进 /system_ext/lib64，系统里不能已有同名文件（本模块自己放的除外）
-rules=$("$NM_DIR/bin/nm" rule list 2>/dev/null)
+# 首次安装拒绝已有同名文件。更新时仅接受已安装版本登记且内容相同的文件。
+previous="/data/adb/modules/$ID"
 while IFS="$tab" read -r source target size label; do
-    case "$target" in /system_ext/lib64/*/*) continue ;; /system_ext/lib64/*) ;; *) continue ;; esac
-    [ -e "$target" ] || continue
-    echo "$rules" | grep -qF "$target -> /data/adb/modules/$ID/" || abort "系统里已有同名库：$target"
+    [ "$target" != /odm/etc/audio_effects_config.xml ] || continue
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        [ ! -L "$target" ] &&
+            grep -qF "$source$tab$target$tab" "$previous/files.tsv" 2>/dev/null &&
+            cmp -s "$previous/$source" "$target" || abort "系统里已有同名文件：$target"
+    fi
 done < "$MODPATH/files.tsv"
 # 已装本模块时读到的是替换后的内容，也算正常
 while IFS="$tab" read -r source target stock ours label; do
@@ -54,7 +58,7 @@ sync
 while IFS="$tab" read -r source target stock ours label; do
     [ "$(sha "$P/$source")" = "$ours" ] || abort "早期文件写入不完整：$source"
 done < "$P/vintf.tsv"
-for f in early.sh gate.sh; do cmp -s "$MODPATH/early/$f" "$P/$f" || abort "早期文件写入不完整：$f"; done
+for f in early.sh gate.sh start.sh; do cmp -s "$MODPATH/early/$f" "$P/$f" || abort "早期文件写入不完整：$f"; done
 cmp -s "$MODPATH/files.tsv" "$P/files.tsv" || abort '早期文件写入不完整：files.tsv'
 echo "$P" > "$MODPATH/preinit-path"
 sed -i "s|@PREINIT@|$P|g" "$MODPATH/initrc/dolby.rc" || abort '写入启动配置失败'
@@ -73,7 +77,7 @@ touch "$MODPATH/skip_mount"
 [ ! -d "/data/adb/modules/$ID/.runtime" ] || cp -a "/data/adb/modules/$ID/.runtime" "$MODPATH/"
 rm -f "$MODPATH/.runtime/player.off"
 
-ui_print '- 已适配 PJZ110 当前系统和 NoMount'
+ui_print '- 已适配 PKX110 当前系统和 Hybrid Mount'
 ui_print '- 开机失败一次，下次会自动停用'
 ui_print '- 系统更新后会自动停用，重新安装即可'
 ui_print '- 重启后约 2 分钟，可点“操作”查看状态'

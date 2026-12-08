@@ -1,72 +1,78 @@
 #!/system/bin/sh
-# NoMount 加载完之后、杜比服务启动之前运行。
+# Hybrid Mount 加载完之后、杜比服务启动之前运行。
 # 清单已换但杜比文件没到位时，系统会一直等杜比解码服务，所以改为停用并自动重启一次。
-# 文件都到位后，把两个清单的挂载换成 NoMount 规则，开机后不留挂载。
 P=${0%/*}
-ID=dolby_pjz110_fix
+ID=dolby_pkx110_fix
 M=/data/adb/modules/$ID
+T=/dev/.mio_dolby
 exec > "$P/gate.log" 2>&1
 tab=$(printf '\t')
 boot=$(cat /proc/sys/kernel/random/boot_id)
 sha() { set -- $(sha256sum "$1" 2>/dev/null); echo "$1"; }
 why=
 n=0
+rm -f "$P/ready"
+[ -n "$boot" ] || exit 1
+release_staging() {
+    [ ! -d "$T" ] || { umount -l "$T" && rmdir "$T"; }
+}
 if [ "$(cat "$P/bound" 2>/dev/null)" != "$boot" ]; then
     # 没有完成记录，再看清单是不是换到一半被打断
     while IFS="$tab" read -r source target stock ours label; do
         [ "$(sha "$target")" != "$ours" ] || why='清单替换没有完整结束'
     done < "$P/vintf.tsv"
-    [ -n "$why" ] || { echo 'INACTIVE 本次开机没有替换清单'; exit 0; }
+    if [ -z "$why" ]; then
+        release_staging
+        echo 'INACTIVE 本次开机没有替换清单'
+        exit 0
+    fi
 elif [ ! -d "$M" ]; then why='模块目录不存在'
 elif [ -e "$M/remove" ]; then why='模块正在卸载'
 elif [ -e "$M/disable" ]; then why='模块已停用'
 elif [ "$(cat "$M/.runtime/refuse.boot" 2>/dev/null)" = "$boot" ]; then
     why=$(cat "$M/.runtime/refuse")
-    [ -n "$why" ] || why='NoMount 不可用'
+    [ -n "$why" ] || why='Hybrid Mount 不可用'
+elif [ -e "$M/skip_mount" ] || [ "$(cat "$M/.runtime/mount.boot" 2>/dev/null)" != "$boot" ]; then
+    why='本次开机没有允许 Hybrid Mount 加载模块'
 else
     while IFS="$tab" read -r source target size label; do
         n=$((n+1))
-        if [ ! -f "$target" ]; then why="NoMount 没有加载：$target"; break; fi
+        if [ ! -f "$target" ] || [ -L "$target" ]; then why="Hybrid Mount 没有加载：$target"; break; fi
         if [ "$(stat -c %s "$target")" != "$size" ]; then why="文件大小不对：$target"; break; fi
         if [ "$(stat -c %C "$target")" != "$label" ]; then why="文件标签不对：$target"; break; fi
+        if ! cmp -s "$M/$source" "$target"; then why="文件内容不对：$target"; break; fi
     done < "$P/files.tsv"
     [ -n "$why" ] || [ "$n" -gt 0 ] || why='文件清单为空'
 fi
-NM=/data/adb/modules/nomount/bin/nm
-mounted() {
-    while read -r a b c d point rest; do [ "$point" != "$1" ] || return 0; done < /proc/1/mountinfo
-    return 1
-}
-good() { [ "$(sha "$1")" = "$ours" ] && [ "$(stat -c %C "$1")" = "$label" ]; }
-# 顺序不能反：先加规则的话，原来的挂载就再也卸不掉了
-swap() {
-    real="$M/early/$source"
-    chown 0:0 "$real" && chmod 0644 "$real" && chcon "$label" "$real" && good "$real" || {
-        echo "KEPT_BIND 备用清单不对，保留挂载：$target"
-        return
-    }
-    umount "$target" || umount -l "$target" || { echo "KEPT_BIND 卸不掉，保留挂载：$target"; return; }
-    if timeout 3 "$NM" rule add "$target" "$real" && good "$target"; then
-        if mounted "$target"; then echo "SWAPPED 还有残留挂载：$target"; else echo "SWAPPED $target"; fi
-        return
-    fi
-    timeout 3 "$NM" rule del "$target"
-    if mount -o bind "$real" "$target" && good "$target"; then
-        echo "KEPT_BIND NoMount 规则没成功，改回挂载：$target"
-    else
-        why="清单换接失败：$target"
-    fi
+
+good() {
+    [ -f "$1" ] && [ ! -L "$1" ] &&
+        [ "$(sha "$1")" = "$ours" ] && [ "$(stat -c %C "$1")" = "$label" ]
 }
 if [ -z "$why" ]; then
     echo "FILES_OK $n"
+    n=0
     while IFS="$tab" read -r source target stock ours label; do
-        swap </dev/null
-        [ -z "$why" ] || break
+        n=$((n+1))
+        good "$target" && continue
+        # 父目录被 OverlayFS 覆盖时，从内存盘重新挂载；从未验证的内容上禁止继续。
+        if [ ! -f "$target" ] || [ -L "$target" ] || [ "$(sha "$target")" != "$stock" ] || ! good "$T/$n" ||
+            ! mount -o bind "$T/$n" "$target" || ! good "$target"; then
+            why="系统清单校验或恢复失败：$target"
+            break
+        fi
+        echo "REBOUND $target"
     done < "$P/vintf.tsv"
+    [ -n "$why" ] || [ "$n" = 2 ] || why='清单记录不完整'
+fi
+release_staging || echo 'WARN 清单内存盘未能卸下'
+if [ -z "$why" ]; then
+    echo "$boot" > "$P/ready.tmp" && mv -f "$P/ready.tmp" "$P/ready" || why='无法记录启动授权'
 fi
 if [ -n "$why" ]; then
     echo "FALLBACK $why"
     echo "$why" > "$P/blocked"
+    [ ! -d "$M" ] || touch "$M/skip_mount"
     sync
     # 只有确认停用标记写成功才重启，避免反复重启
     if [ -s "$P/blocked" ] && [ ! -e "$P/rebooted" ]; then

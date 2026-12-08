@@ -56,13 +56,13 @@
 #define LOGCAT "/system/bin/logcat"
 #endif
 #ifndef LOGS_DIR
-#define LOGS_DIR "/data/adb/dolby_pjz110_fix/logs"
+#define LOGS_DIR "/data/adb/dolby_pkx110_fix/logs"
 #endif
 #ifndef SETPROP
 #define SETPROP "/system/bin/setprop"
 #endif
 #ifndef MODULE_CONF
-#define MODULE_CONF "/data/adb/modules/dolby_pjz110_fix/config.conf"
+#define MODULE_CONF "/data/adb/modules/dolby_pkx110_fix/config.conf"
 #endif
 #define MAX_OUT (2 << 20)
 

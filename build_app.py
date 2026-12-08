@@ -317,7 +317,7 @@ def main():
     if not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True)
         run('keytool', '-genkeypair', '-keystore', key, '-storetype', 'PKCS12', '-storepass', kpass, '-alias', kalias,
-            '-keyalg', 'RSA', '-keysize', '3072', '-validity', '18250', '-dname', 'CN=dolby_pjz110_fix')
+            '-keyalg', 'RSA', '-keysize', '3072', '-validity', '18250', '-dname', 'CN=dolby_pkx110_fix')
     run('java', '-jar', BT / 'lib/apksigner.jar', 'sign', '--ks', key, '--ks-pass', 'pass:' + kpass, '--ks-key-alias', kalias,
         '--v1-signing-enabled', 'false', '--v2-signing-enabled', 'true', '--v3-signing-enabled', 'true', '--v4-signing-enabled', 'false',
         '--out', out / 'LunarisDolby.apk', w / 'aligned.apk')

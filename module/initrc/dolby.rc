@@ -18,7 +18,6 @@ service mio-dolby-codec /system_ext/bin/hw/dolbycodecservice
     group audio camera mediadrm drmrpc system
     capabilities SYS_NICE
     disabled
-    interface aidl android.hardware.media.c2.IComponentStore/default9
     ioprio rt 4
     restart_period 3
 
@@ -38,23 +37,29 @@ service mio-dolby-gate /system/bin/sh @PREINIT@/gate.sh
     oneshot
     timeout_period 20
 
+service mio-dolby-start /system/bin/sh @PREINIT@/start.sh
+    user root
+    group root
+    seclabel u:r:ksu:s0
+    disabled
+    oneshot
+    timeout_period 15
+
 on early-init
     exec_start mio-dolby-early
 
 on early-boot
     exec_start mio-dolby-gate
-    start mio-dolby-hidl
-    start mio-dolby-dms
-    start mio-dolby-codec
+    start mio-dolby-start
 
-service mio-dolby-log /system/bin/sh /data/adb/modules/dolby_pjz110_fix/codeclog.sh
+service mio-dolby-log /system/bin/sh /data/adb/modules/dolby_pkx110_fix/codeclog.sh
     user root
     group root
     seclabel u:r:ksu:s0
     disabled
     oneshot
 
-service mio-dolby-crash /system/bin/sh /data/adb/modules/dolby_pjz110_fix/crash.sh
+service mio-dolby-crash /system/bin/sh /data/adb/modules/dolby_pkx110_fix/crash.sh
     user root
     group root
     seclabel u:r:ksu:s0
@@ -84,7 +89,7 @@ on property:init.svc.audioserver=restarting
 on property:init.svc.vendor.audio-hal-aidl=restarting
     start mio-dolby-crash
 
-service mio-dolby-spat /system/bin/sh /data/adb/modules/dolby_pjz110_fix/spat.sh
+service mio-dolby-spat /system/bin/sh /data/adb/modules/dolby_pkx110_fix/spat.sh
     user root
     group root
     seclabel u:r:ksu:s0
@@ -94,14 +99,14 @@ service mio-dolby-spat /system/bin/sh /data/adb/modules/dolby_pjz110_fix/spat.sh
 on property:init.svc.vendor.audio-hal-aidl=running
     restart mio-dolby-spat
 
-service mio-dolby-info /system/bin/sh /data/adb/modules/dolby_pjz110_fix/audioinfo.sh
+service mio-dolby-info /system/bin/sh /data/adb/modules/dolby_pkx110_fix/audioinfo.sh
     user root
     group root
     seclabel u:r:ksu:s0
     disabled
     oneshot
 
-service mio-dolby-player /system/bin/sh /data/adb/modules/dolby_pjz110_fix/player.sh
+service mio-dolby-player /system/bin/sh /data/adb/modules/dolby_pkx110_fix/player.sh
     user root
     group root
     seclabel u:r:ksu:s0

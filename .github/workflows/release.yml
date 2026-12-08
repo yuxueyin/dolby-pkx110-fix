@@ -93,6 +93,7 @@ jobs:
           ORIG_ZIP_URL: ${{ secrets.ORIG_ZIP_URL }}
           STOCK_PLAYER_URL: ${{ secrets.STOCK_PLAYER_URL }}
           STOCK_NUPLAYER_URL: ${{ secrets.STOCK_NUPLAYER_URL }}
+          STOCK_EFFECTS_URL: ${{ secrets.STOCK_EFFECTS_URL }}
           PATCHED_APK_URL: ${{ secrets.PATCHED_APK_URL }}
           APK_KEYSTORE_B64: ${{ secrets.APK_KEYSTORE_B64 }}
           APK_KEYSTORE_PASS: ${{ secrets.APK_KEYSTORE_PASS }}
@@ -110,8 +111,9 @@ jobs:
             cp /tmp/base_assets/orig_dolby_ksu.zip "一加13官方c17103杜比全景+解码器_KSU_1.zip"
             cp /tmp/base_assets/liboplusmediaplayerservice.so stock/liboplusmediaplayerservice.so
             cp /tmp/base_assets/libmediaplayerservice.so stock/libmediaplayerservice.so
+            cp /tmp/base_assets/odm-audio_effects_config.xml stock/odm-audio_effects_config.xml
             HAVE_INPUTS=true
-          elif [ -n "$ORIG_ZIP_URL" ] && [ -n "$STOCK_PLAYER_URL" ] && [ -n "$STOCK_NUPLAYER_URL" ]; then
+          elif [ -n "$ORIG_ZIP_URL" ] && [ -n "$STOCK_PLAYER_URL" ] && [ -n "$STOCK_NUPLAYER_URL" ] && [ -n "$STOCK_EFFECTS_URL" ]; then
             dl() {
               if [ -n "$ASSETS_AUTH_HEADER" ]; then
                 curl -fsSL -H "$ASSETS_AUTH_HEADER" -o "$2" "$1"
@@ -122,6 +124,7 @@ jobs:
             dl "$ORIG_ZIP_URL" "一加13官方c17103杜比全景+解码器_KSU_1.zip"
             dl "$STOCK_PLAYER_URL" "stock/liboplusmediaplayerservice.so"
             dl "$STOCK_NUPLAYER_URL" "stock/libmediaplayerservice.so"
+            dl "$STOCK_EFFECTS_URL" "stock/odm-audio_effects_config.xml"
             HAVE_INPUTS=true
           fi
 

@@ -1,12 +1,12 @@
-# 杜比全景+解码器（PJZ110 / NoMount 版）
+# 杜比全景+解码器（PKX110 / Hybrid Mount 版）
 
 [![CI](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml)
 [![Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-面向 **一加 13（PJZ110）· Android 17（ColorOS 17）· KernelSU + NoMount** 的杜比全景声模块修复、二进制补丁与构建源码。
+此分支适配 **PKX110_17.0.1.201(CN01) · Android 17（SDK 37）· KernelSU（支持 initrc）· Hybrid Mount 6.2.6**。基于上游 PJZ110 版 v1.3.3 和科比原模块。
 
-当前版本：`1.3.3`（`versionCode 127`）。原模块作者：科比；修复与增强：Andrea-lyz。
+模块 ID 为 `dolby_pkx110_fix`，版本沿用 `1.3.3`（`versionCode 127`）。适配保留原厂 OPLUS 空间音频库和 Dolby Vision 配置，仅向原厂音效 XML 增加杜比 DAP。
 
 > **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
 
@@ -25,9 +25,9 @@
 3. **配合系统空间音频与 AC-3 / E-AC-3 支持**（`patch/nuplayer.S`、`patch/hook_dms.c`、`patch/hook.c`、`module/player.sh`、`module/spat.sh`）
    - 耳机空间音频开启时，多声道 E-AC-3 以 12 声道输出给 Spatializer；空间音频正在处理时解码器自动停用自身虚拟环绕，避免双重环绕。
    - 蓝牙设备切换时同步通知杜比音效核心与解码器。
-4. **NoMount 零新建目录与开机保护体系**（`module/`）
-   - 早期分步校验 + 启动前切换 NoMount 规则，开机后无残留挂载；开机失败或系统更新自动停用。
-   - 不新建 `/system_ext/lib64/dolbyaidl`、`/vendor/etc/dolby`、`/system_ext/priv-app/LunarisDolby` 等目录，避免上级目录链接数异常。
+4. **Hybrid Mount 与开机保护**（`module/`）
+   - KernelSU initrc 在开机早期只读挂载 VINTF 清单，Hybrid Mount 挂载普通模块文件。如 OverlayFS 覆盖了清单的父目录，启动前检查会从已验证的只读副本恢复清单。
+   - 只有文件、SELinux 标签和清单全部核验通过后才启动杜比服务。开机失败或系统更新会自动停用模块。
    - 崩溃自动存档（`crash.sh`、`codeclog.sh`）。
 5. **杜比 App 修复与实时音频信息通知**（`app/src/`、`app/helper/audioinfo.c`）
    - 修复切场景与“按设备记忆音效”把未修改项覆盖为“关”、破坏场景出厂调音的问题。
@@ -145,8 +145,9 @@ python3 tests/run_java.py
 | 路径 | 说明 | SHA-256 |
 |---|---|---|
 | `一加13官方c17103杜比全景+解码器_KSU_1.zip` | 科比原模块安装包（[Releases 下载](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip)） | `6a3af66bb7e6a013d1feb50f9495186587e403e641ee98c4b7daa06c6b6eb86d` |
-| `stock/liboplusmediaplayerservice.so` | PJZ110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
-| `stock/libmediaplayerservice.so` | PJZ110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
+| `stock/liboplusmediaplayerservice.so` | PKX110 原系统 `/system_ext/lib64` 库（仅校验，不进包） | `a5ecaec1d3215f08ed62989806ba81c3562b504f6b359fb8d82ee31a0f67ac1c` |
+| `stock/libmediaplayerservice.so` | PKX110 原系统 `/system/lib64` 库（仅校验，不进包） | `d451f3702175cbc4ca218b00e54042cedbacaf7860437900fbc2ca7659d3bcc0` |
+| `stock/odm-audio_effects_config.xml` | PKX110 原厂 `/odm/etc/audio_effects_config.xml`（用于合并 DAP） | `37af5eebd03e7880672285150e0e5a8d522a23b0db2c8b9648d74bc1f5fb15e3` |
 
 ```bash
 # 下载科比原模块底包到仓库根目录
@@ -154,10 +155,16 @@ curl -fL -o "一加13官方c17103杜比全景+解码器_KSU_1.zip" \
   https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/download/upstream-base/op13_c17103_dolby_ksu_orig.zip
 
 python3 build_app.py          # 生成 app/out/（首次会生成本地签名或使用 KEYSTORE_PATH）
-python3 build.py              # 生成 dist/dolby_pjz110_fix-1.3.3.zip
+python3 build.py              # 生成 dist/dolby_pkx110_fix-1.3.3.zip
 python3 patch/run_hook_ac4.py # AC-4 补丁逐条指令仿真（1551 项，100% 指令覆盖）
-bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 项）
+bash tests/simulate.sh        # 全套模拟刷机与开机保护测试
 ```
+
+### PKX110 真机验收
+
+1. 在 KernelSU 检查 Hybrid Mount 已启用，从本地安装 `dolby_pkx110_fix-1.3.3.zip`，再重启。
+2. 进入系统约两分钟后，点模块的「操作」。应显示本次开机已启用、53 个文件已加载、两份 VINTF 清单已替换，稳定检查为 `STABLE`。
+3. 用系统播放器分别播放 AC-3 和 E-AC-3。连接支持头部追踪的耳机，在系统开启空间音频和头部追踪，再用带对象的 AC-4 A-JOC 验证 7.1.4 和头追。AC-4 IMS 默认保持两声道。
 
 ---
 
@@ -166,16 +173,18 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试（188 �
 推送 `v*` 标签（如 `git tag v1.3.3 && git push origin v1.3.3`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
 
 - **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会在构建环境里自动拉取、校验、跑完 1,551 + 188 项测试并发布完整 `dolby_pjz110_fix-<version>.zip`：
+- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会拉取并校验构建输入，运行回归测试，再发布 `dolby_pkx110_fix-<version>.zip`。私有仓的 Release 同时需要带上 `odm-audio_effects_config.xml`。
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
     - `ASSETS_REPO` / `ASSETS_TAG`（可选）：覆盖默认私有资产仓库名和 Release 标签
-  - **备选（外部直链）**：也可改为提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`（及可选 `ASSETS_AUTH_HEADER` / `PATCHED_APK_URL`）
+  - **备选（外部直链）**：也可提供 `ORIG_ZIP_URL`、`STOCK_PLAYER_URL`、`STOCK_NUPLAYER_URL`、`STOCK_EFFECTS_URL`，以及可选的 `ASSETS_AUTH_HEADER` 和 `PATCHED_APK_URL`。
 
 ---
 
 ## 移植适配其他机型与系统版本
+
+以下移植说明沿用 PJZ110 上游文档。复用此分支时，核对 PKX110 的音效 XML 合并与 Hybrid Mount 开机流程。
 
 本工程把所有依赖特定机型/ROM 的校验值和偏移量集中在少数几个位置。你可以直接用下面的 **AI 自动适配提示词** 让 AI 只读检测你的手机并生成对应机型与元模块的版本，也可以按后面的三档手工清单自行移植。
 

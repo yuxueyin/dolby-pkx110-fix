@@ -54,21 +54,6 @@ if [ -f "$1.stock" ]; then
   grep -vF " $1 " "$ROOT/proc/1/mountinfo" > "$ROOT/mi"; cat "$ROOT/mi" > "$ROOT/proc/1/mountinfo"
 fi
 E
-cat > "$W/nm" <<'E'
-#!/bin/bash
-[ -e "$ROOT/fail_nm" ] && [ "$1" = rule ] && exit 1
-case "$1 $2" in
-  'rule add')
-    # 真机上先加规则会让原来的挂载再也卸不掉
-    grep -qF " $3 " "$ROOT/proc/1/mountinfo" && echo "$3" >> "$ROOT/orphans"
-    cp "$3" "$3.nmorig"
-    if [ -e "$ROOT/nm_wrong" ]; then echo wrong > "$3"; else cat "$4" > "$3"; fi
-    echo "$3|$(stat -c %C "$4")" >> "$ROOT/labels"
-    ;;
-  'rule del') [ ! -f "$3.nmorig" ] || { cat "$3.nmorig" > "$3"; rm -f "$3.nmorig"; } ;;
-esac
-exit 0
-E
 cat > "$W/busybox" <<'E'
 #!/bin/bash
 case "$1" in
@@ -102,6 +87,7 @@ E
 for c in chown chmod sync sleep; do printf '#!/bin/bash\nexit 0\n' > "$W/bin/$c"; done
 cat > "$W/bin/setprop" <<'E'
 #!/bin/bash
+[ "$1 $2" != 'ctl.start mio-dolby-dms' ] || [ ! -e "$ROOT/fail_ctl" ] || exit 1
 echo "$*" >> "$ROOT/setprops"
 sed -i "/^$1=/d" "$ROOT/props"
 case "$1" in ctl.*) ;; *) echo "$1=$2" >> "$ROOT/props" ;; esac
@@ -137,7 +123,7 @@ cat > "$W/bin/reboot" <<'E'
 #!/bin/bash
 echo reboot >> "$ROOT/reboots"
 E
-/usr/bin/chmod +x "$W"/bin/* "$W/nm" "$W/busybox"
+/usr/bin/chmod +x "$W"/bin/* "$W/busybox"
 export PATH="$W/bin:$PATH"
 
 TPL="$W/tpl"
@@ -151,20 +137,24 @@ no=0
 new() { # 一台刚装好模块的手机
   no=$((no+1))
   export ROOT="$W/r$no"
-  D="$ROOT/data/adb/modules/dolby_pjz110_fix"
-  P="$ROOT/metadata/vold/ksu/dolby_pjz110_fix"
-  NM="$ROOT/data/adb/modules/nomount"
-  mkdir -p "$D" "$P" "$ROOT/dev" "$ROOT/proc/1" "$ROOT/data/adb/ksu/bin" "$ROOT/odm/etc" "$ROOT/proc/sys/kernel/random" "$ROOT/data/vendor" "$ROOT/data/adb/nomount" "$NM/bin" "$ROOT/system_ext/etc/vintf" "$ROOT/vendor/etc/vintf/manifest"
+  D="$ROOT/data/adb/modules/dolby_pkx110_fix"
+  P="$ROOT/metadata/vold/ksu/dolby_pkx110_fix"
+  HM="$ROOT/data/adb/modules/hybrid_mount"
+  mkdir -p "$D" "$P" "$ROOT/dev" "$ROOT/proc/1" "$ROOT/data/adb/ksu/bin" "$ROOT/odm/etc" "$ROOT/proc/sys/kernel/random" "$ROOT/data/vendor" "$HM" "$ROOT/system_ext/etc/vintf" "$ROOT/vendor/etc/vintf/manifest"
   cp -R "$TPL/." "$D/"
   for f in "$D"/*.sh "$D"/early/*.sh; do
     sed -i -E "s#/(data|metadata|proc)/#$ROOT/\1/#g; s#=/dev/\.#=$ROOT/dev/.#; s#/system/bin/sh #bash #g; s#/odm/etc/#$ROOT/odm/etc/#g; s#-d /metadata ]#-d $ROOT/metadata ]#; s#/system_ext/lib64/libopl#$ROOT/system_ext/lib64/libopl#g; s#/system/lib64/libmediaplayer#$ROOT/system/lib64/libmediaplayer#g" "$f"
   done
+  head -n 8 "$D/files.tsv" > "$D/f.n" && mv "$D/f.n" "$D/files.tsv" # 只留几条，加快测试
+  while IFS=$'\t' read -r s t n l; do
+    mkdir -p "$D/${s%/*}"
+    truncate -s "$n" "$D/$s"
+  done < "$D/files.tsv"
   : > "$ROOT/proc/1/mountinfo"
   : > "$ROOT/labels"
   echo enabled > "$ROOT/center"
   echo /system_ext/priv-app/LunarisDolby.apk > "$ROOT/app"
   cp "$W/busybox" "$ROOT/data/adb/ksu/bin/busybox"
-  head -n 8 "$D/files.tsv" > "$D/f.n" && mv "$D/f.n" "$D/files.tsv" # 只留几条，加快测试
   for f in "$D/early/vintf.tsv" "$D/files.tsv"; do
     awk -F'\t' -v OFS='\t' -v r="$ROOT" '{$2=r $2} 1' "$f" > "$f.n"
     mv "$f.n" "$f"
@@ -179,19 +169,20 @@ new() { # 一台刚装好模块的手机
   # 沙盒里的早期目录路径更长，让 preinit_dir 直接返回它
   printf 'preinit_dir() { echo "%s"; }\n' "$P" >> "$D/common.sh"
   touch "$D/skip_mount"
-  printf 'WANT_MODEL=PJZ110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
-  printf 'ro.bootmode=reboot\nro.product.model=PJZ110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
-  echo versionCode=785 > "$NM/module.prop"
-  cp "$W/nm" "$NM/bin/nm"
-  echo "$NM" > "$ROOT/metamodule"
+  printf 'WANT_MODEL=PKX110\nWANT_SDK=37\nWANT_FINGERPRINT=fp1\n' > "$P/build.conf"
+  printf 'ro.bootmode=reboot\nro.product.model=PKX110\nro.build.version.sdk=37\nro.build.fingerprint=fp1\n' > "$ROOT/props"
+  echo versionCode=602006999 > "$HM/module.prop"
+  cp "$W/busybox" "$HM/hybrid-mount"
+  echo "$HM" > "$ROOT/metamodule"
 }
-start_boot() { # 重启后，内存里的替换和 NoMount 规则都会消失
+start_boot() { # 重启后，临时挂载都会消失
   no=$((no+1))
   echo "boot$no" > "$ROOT/proc/sys/kernel/random/boot_id"
   echo 1.0 > "$ROOT/proc/uptime"
   rm -rf "$ROOT/dev/.mio_dolby" "$ROOT/bindcount" "$ROOT/reboots" "$ROOT/vendor/lib64" "$ROOT/system_ext/lib64" "$ROOT/vendor/bin" "$ROOT/system_ext/bin"
+  rm -f "$ROOT/setprops" "$ROOT/odm/etc/dolby/dax-default.xml"
   for m in "$ROOT/$MAN1" "$ROOT/$MAN2"; do
-    for x in stock nmorig; do [ ! -f "$m.$x" ] || { cat "$m.$x" > "$m"; rm -f "$m.$x"; }; done
+    [ ! -f "$m.stock" ] || { cat "$m.stock" > "$m"; rm -f "$m.stock"; }
   done
   : > "$ROOT/proc/1/mountinfo"
   : > "$ROOT/labels"
@@ -199,14 +190,21 @@ start_boot() { # 重启后，内存里的替换和 NoMount 规则都会消失
 early() { bash "$P/early.sh"; }
 pfd() { bash "$D/post-fs-data.sh"; }
 gate() { bash "$P/gate.sh"; }
-inject() { # 模拟 NoMount 加载
+launch() { bash "$P/start.sh"; }
+inject() { # 模拟 Hybrid Mount 加载
   [ -e "$D/skip_mount" ] && return
   while IFS=$'\t' read -r s t n l; do
     mkdir -p "${t%/*}"
-    truncate -s "$n" "$t"
+    cp "$D/$s" "$t"
     echo "$t|$l" >> "$ROOT/labels"
   done < "$D/files.tsv"
 }
+hide_bind() { # 模拟 OverlayFS 盖住清单的父目录，原子路径重新指向原件
+  cp "$1.stock" "$1"
+  grep -vF " $1 " "$ROOT/proc/1/mountinfo" > "$ROOT/overlay-mountinfo"
+  mv "$ROOT/overlay-mountinfo" "$ROOT/proc/1/mountinfo"
+}
+launches() { grep -cE '^ctl.start mio-dolby-(hidl|dms|codec)$' "$ROOT/setprops" 2>/dev/null; }
 bound() { [ "$(cat "$P/bound" 2>/dev/null)" = "$(cat "$ROOT/proc/sys/kernel/random/boot_id")" ]; }
 mounts() { wc -l < "$ROOT/proc/1/mountinfo"; }
 ours() { for i in 1 2; do [ "$(h "$(sed -n ${i}p "$P/vintf.tsv" | cut -f2)")" = "$(sed -n ${i}p "$P/vintf.tsv" | cut -f4)" ] || return 1; done; }
@@ -229,12 +227,13 @@ good_service() {
   printf '%s\n' 'echo run >> "$ROOT/installs"' '[ -e "$ROOT/fail_install" ] && exit 1' 'echo "$ROOT/data/app/x/base.apk" > "$ROOT/app"' > "$D/install-app.sh"
 }
 
-new; start_boot; early; pfd; inject; gate
+new; start_boot; early; pfd; inject; gate; launch
 ok '正常开机：清单已替换' 'bound && ! stock'
 ok '正常开机：允许加载文件' '[ ! -e "$D/skip_mount" ]'
 ok '正常开机：启动前检查通过' 'grep -q GATE_OK "$P/gate.log" && [ ! -e "$ROOT/reboots" ]'
-ok '清单换接：内容是替换版，没有残留挂载' 'ours && [ "$(mounts)" = 0 ] && [ "$(grep -c "^SWAPPED" "$P/gate.log")" = 2 ]'
-ok '清单换接：先卸挂载再加规则' '[ ! -e "$ROOT/orphans" ]'
+ok '两份清单保留只读挂载' 'ours && [ "$(mounts)" = 2 ] && ! grep -q "^REBOUND" "$P/gate.log"'
+ok '启动检查通过后启动三个杜比服务' '[ "$(launches)" = 3 ]'
+ok 'init 无独立启动和懒启动入口' '! grep -qE "^    (start mio-dolby-(hidl|dms|codec)|interface aidl .*default9)$" "$D/initrc/dolby.rc"'
 ok '正常开机：内存目录已清理' '[ ! -e "$ROOT/dev/.mio_dolby" ]'
 good_service; bash "$D/service.sh"
 ok '正常开机：判定稳定并清零计数' 'grep -q STABLE "$D/.runtime/service.log" && [ ! -e "$P/boot_try" ] && [ ! -e "$P/blocked" ]'
@@ -244,7 +243,7 @@ ok '正常开机：AC4 IMS 默认原样双声道并开 2 档调音' 'grep -qx "d
 ok '默认：不停用音效中心' '[ "$(cat "$ROOT/center")" = enabled ] && ! grep -q disable-user "$ROOT/pmlog"'
 ok 'App：稳定后安装并记账' '[ "$(wc -l < "$ROOT/installs")" = 1 ] && [ -e "$D/.runtime/app-installed-by-module" ]'
 start_boot; early; pfd; inject; gate; bash "$D/service.sh"
-ok '第二次开机：同样正常，记账还在' 'ours && [ "$(mounts)" = 0 ] && grep -q STABLE "$D/.runtime/service.log" && [ -e "$D/.runtime/app-installed-by-module" ]'
+ok '第二次开机：同样正常，记账还在' 'ours && [ "$(mounts)" = 2 ] && grep -q STABLE "$D/.runtime/service.log" && [ -e "$D/.runtime/app-installed-by-module" ]'
 
 new; start_boot; early; start_boot; early; pfd
 ok '上次卡住：这次不替换' 'stock && ! bound && [ -e "$P/blocked" ]'
@@ -260,7 +259,7 @@ ok '连续 3 次没通过稳定检查：停用' 'stock && [ -e "$P/blocked" ]'
 
 new; sed -i 's/fp1/fp2/' "$ROOT/props"; start_boot; early; pfd
 ok '系统更新：不生效、不计数' 'stock && [ -e "$D/skip_mount" ] && [ ! -e "$P/boot_try" ] && [ ! -e "$P/blocked" ]'
-new; sed -i 's/PJZ110/PHB110/' "$ROOT/props"; start_boot; early
+new; sed -i 's/PKX110/PJZ110/' "$ROOT/props"; start_boot; early
 ok '机型不符：不生效' 'stock && ! bound'
 new; sed -i 's/ro.bootmode=.*/ro.bootmode=charger/' "$ROOT/props"; start_boot; early
 ok '关机充电：不生效、不计数' 'stock && [ ! -e "$P/boot_try" ]'
@@ -275,31 +274,30 @@ ok '标签设置失败：不替换' 'stock && ! bound'
 new; rm -f "$P/build.conf"; start_boot; early
 ok '缺少版本记录：不替换' 'stock && ! bound'
 
-for c in 已停用 待卸载 自身保护触发 版本过低 驱动无响应 换了元模块; do
+for c in 已停用 待卸载 版本过低 程序不可执行 换了元模块; do
   new
   case $c in
-    已停用) touch "$NM/disable" ;;
-    待卸载) touch "$NM/remove" ;;
-    自身保护触发) touch "$ROOT/data/adb/nomount/disable" ;;
-    版本过低) echo versionCode=720 > "$NM/module.prop" ;;
-    驱动无响应) printf '#!/bin/bash\nexit 1\n' > "$NM/bin/nm" ;;
+    已停用) touch "$HM/disable" ;;
+    待卸载) touch "$HM/remove" ;;
+    版本过低) echo versionCode=602005999 > "$HM/module.prop" ;;
+    程序不可执行) /usr/bin/chmod -x "$HM/hybrid-mount" ;;
     换了元模块) echo /x > "$ROOT/metamodule" ;;
   esac
+  start_boot; early; pfd; inject; gate; launch
+  ok "Hybrid Mount $c：停用并只重启一次" '[ -e "$P/blocked" ] && [ "$(wc -l < "$ROOT/reboots")" = 1 ] && [ -e "$D/skip_mount" ] && [ -z "$(launches)" ]'
   start_boot; early; pfd; inject; gate
-  ok "NoMount $c：停用并只重启一次" '[ -e "$P/blocked" ] && [ "$(wc -l < "$ROOT/reboots")" = 1 ] && [ -e "$D/skip_mount" ]'
-  start_boot; early; pfd; inject; gate
-  ok "NoMount $c：重启后是原系统，不再重启" 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
+  ok "Hybrid Mount $c：重启后是原系统，不再重启" 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
 done
 new; start_boot; early; pfd; gate
-ok 'NoMount 没加载出文件：停用并重启一次' '[ -e "$P/blocked" ] && [ -e "$ROOT/reboots" ]'
+ok 'Hybrid Mount 没加载出文件：停用并重启一次' '[ -e "$P/blocked" ] && [ -e "$ROOT/reboots" ]'
 new; start_boot; early; pfd; inject; echo "$(sed -n 5p "$P/files.tsv" | cut -f2)|u:object_r:wrong:s0" >> "$ROOT/labels"; gate
 ok '文件标签不对：停用并重启' 'grep -q 标签不对 "$P/blocked" && [ -e "$ROOT/reboots" ]'
 new; start_boot; early; touch "$D/disable"; gate
 ok '安全模式停用了模块：重启一次' '[ -e "$ROOT/reboots" ]'
 new; start_boot; early; rm -f "$P/bound"; pfd; gate
 ok '清单换到一半被打断：能发现并重启' '[ -e "$ROOT/reboots" ] && grep -q 没有完整结束 "$P/blocked"'
-new; start_boot; gate
-ok '没替换清单：启动前检查不做任何事' '[ ! -e "$ROOT/reboots" ] && [ ! -e "$P/blocked" ]'
+new; start_boot; gate; launch
+ok '没替换清单：启动前检查不启动杜比服务' '[ ! -e "$ROOT/reboots" ] && [ ! -e "$P/blocked" ] && [ -z "$(launches)" ]'
 
 svc() { new; start_boot; early; pfd; inject; gate; good_service; }
 svc; sed -i 's/ 1671 0/ 9000 0/' "$ROOT/proc/77/stat"; bash "$D/service.sh"
@@ -314,21 +312,27 @@ svc; echo stock1 > "$ROOT/$MAN1"; bash "$D/service.sh"
 ok '清单中途变回原样：下次停用' 'grep -q 没有保持替换 "$P/blocked"'
 ok '不稳定时：不装 App、不动音效中心' '[ ! -e "$ROOT/installs" ] && [ ! -e "$ROOT/pmlog" ]'
 
-# 清单换接
-new; start_boot; early; pfd; inject; touch "$ROOT/fail_nm"; gate
-ok '规则加不上：改回挂载，照常可用' 'ours && [ "$(mounts)" = 2 ] && grep -q GATE_OK "$P/gate.log" && [ ! -e "$P/blocked" ]'
+# 父目录覆盖和启动保护
+new; start_boot; early; pfd; inject; hide_bind "$ROOT/$MAN2"; gate; launch
+ok 'OverlayFS 覆盖一个父目录：挂回对应清单' 'ours && [ "$(mounts)" = 2 ] && [ "$(launches)" = 3 ] && [ "$(grep -c "^REBOUND" "$P/gate.log")" = 1 ]'
 good_service; bash "$D/service.sh"
-ok '规则加不上：稳定检查也能通过' 'grep -q STABLE "$D/.runtime/service.log"'
-new; start_boot; early; pfd; inject; touch "$ROOT/nm_wrong"; gate
-ok '规则内容不对：撤掉规则，改回挂载' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$P/blocked" ]'
-new; start_boot; early; pfd; inject; touch "$ROOT/fail_umount"; gate
-ok '挂载卸不掉：保留挂载，不加规则' 'ours && [ "$(mounts)" = 2 ] && [ ! -e "$ROOT/orphans" ] && grep -q GATE_OK "$P/gate.log"'
-new; start_boot; early; pfd; inject; echo x >> "$D/early/vintf/clearkey.xml"; gate
-ok '备用清单损坏：只保留那一个挂载' 'ours && [ "$(mounts)" = 1 ] && grep -q GATE_OK "$P/gate.log"'
-new; start_boot; early; pfd; inject; touch "$ROOT/fail_nm"; echo 3 > "$ROOT/fail_bind"; gate
-ok '规则和挂载都失败：停用并重启一次' 'grep -q 换接失败 "$P/blocked" && [ "$(wc -l < "$ROOT/reboots")" = 1 ]'
+ok '恢复清单后稳定检查也能通过' 'grep -q STABLE "$D/.runtime/service.log"'
+new; start_boot; early; pfd; inject; hide_bind "$ROOT/$MAN1"; hide_bind "$ROOT/$MAN2"; gate
+ok 'OverlayFS 覆盖两个父目录：挂回两份清单' 'ours && [ "$(mounts)" = 2 ] && [ "$(grep -c "^REBOUND" "$P/gate.log")" = 2 ]'
+new; start_boot; early; pfd; inject; echo mismatched > "$ROOT/$MAN2"; gate; launch
+ok '父目录覆盖后出现未知清单：拒绝启动服务' 'grep -q 系统清单校验或恢复失败 "$P/blocked" && [ -z "$(launches)" ]'
+new; start_boot; early; pfd; inject; hide_bind "$ROOT/$MAN2"; echo x >> "$ROOT/dev/.mio_dolby/2"; gate
+ok '备用清单损坏：触发保护' 'grep -q 系统清单校验或恢复失败 "$P/blocked"'
+new; start_boot; early; pfd; inject; hide_bind "$ROOT/$MAN2"; echo 3 > "$ROOT/fail_bind"; gate; launch
+ok '清单重新挂载失败：停用并重启一次' 'grep -q 系统清单校验或恢复失败 "$P/blocked" && [ "$(wc -l < "$ROOT/reboots")" = 1 ] && [ -z "$(launches)" ]'
 start_boot; early; pfd; inject; gate
-ok '规则和挂载都失败：重启后是原系统' 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
+ok '挂载保护触发后：下次开机使用原系统' 'stock && ! bound && [ ! -e "$ROOT/reboots" ]'
+new; start_boot; early; touch "$ROOT/fail_chcon"; pfd; gate
+ok '模块文件上标签失败：不允许元模块挂载' '[ -e "$D/skip_mount" ] && grep -q 无法准备模块文件 "$P/blocked"'
+new; start_boot; early; pfd; inject; printf '\001' | dd of="$(head -n 1 "$D/files.tsv" | cut -f2)" bs=1 count=1 conv=notrunc 2>/dev/null; gate
+ok '挂载文件大小和标签对但内容不同：触发保护' 'grep -q 文件内容不对 "$P/blocked"'
+new; start_boot; early; pfd; inject; gate; touch "$ROOT/fail_ctl"; launch
+ok 'init 拒绝启动服务：撤销就绪并停止已启动的服务' '[ ! -e "$P/ready" ] && grep -q 无法启动杜比服务 "$P/blocked" && grep -qx "ctl.stop mio-dolby-hidl" "$ROOT/setprops"'
 
 # 音效中心
 S1="audioeffectcenter-disabled-by-module"
@@ -561,7 +565,7 @@ tomb() { # 编号 程序 pid 时间
   } > "$ROOT/data/tombstones/tombstone_$1"
 }
 state() { sed -i "/^init\.svc\.$1=/d" "$ROOT/props"; echo "init.svc.$1=$2" >> "$ROOT/props"; }
-cr() { new; start_boot; early; pfd; inject; gate; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; mkdir -p "$ROOT/data/tombstones"; }
+cr() { new; start_boot; early; pfd; inject; gate; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; mkdir -p "$ROOT/data/tombstones"; }
 crash() { bash "$D/crash.sh"; }
 dirs() { ls -1 "$L/crash" 2>/dev/null | grep -c '^[0-9]'; }
 lines() { if [ -e "$L/errors.log" ]; then wc -l < "$L/errors.log"; else echo 0; fi; }
@@ -593,7 +597,7 @@ cr; tomb 16 $DC 100 '2026-12-03 00:34:28.9+0100'; tomb 17 $DC 101 '2026-12-03 00
 ok '存档：能补存之前漏掉的' '[ "$(lines)" = 2 ] && [ ! -e "$(ls -d "$L"/crash/2*)/audio.txt" ]'
 cr; sed -i 's/^SAVE_LOG=.*/SAVE_LOG=0/' "$D/config.conf"; state media restarting; tomb 16 $DC 1 '2026-12-03 00:34:28.9+0100'; crash; echo init.svc_debug_pid.mio-dolby-codec=88 >> "$ROOT/props"; bash "$D/codeclog.sh"
 ok '存档：设为不存就什么都不写' '[ ! -e "$L" ]'
-new; start_boot; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; state media restarting; crash
+new; start_boot; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; state media restarting; crash
 ok '存档：模块没生效时不记别人的错' '[ ! -e "$L" ]'
 cr; i=0; while [ $i -lt 25 ]; do i=$((i+1)); tomb 05 $DC $i "2026-12-03 01:00:$i.1+0100"; crash; done
 ok '存档：反复崩溃会停，文件夹有上限' '[ "$(lines)" = 21 ] && grep -q 出错太多 "$L/errors.log" && [ "$(dirs)" = 15 ]'
@@ -607,16 +611,16 @@ cr; good_service; bash "$D/service.sh"
 ok '存档：稳定检查时补存，并确认记录在跑' 'grep -qx "ctl.start mio-dolby-crash" "$ROOT/setprops" && grep -qx "ctl.start mio-dolby-log" "$ROOT/setprops" && [ "$(lines)" = 0 ]'
 cr; good_service; sed -i 's/^init.svc.mio-dolby-codec=.*/init.svc.mio-dolby-codec=stopped/' "$ROOT/props"; bash "$D/service.sh"
 ok '存档：稳定检查没过也记' 'grep -q "开机检查没通过：杜比解码服务没有运行" "$L/errors.log" && grep -qx "ctl.start mio-dolby-crash" "$ROOT/setprops"'
-new; start_boot; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
+new; start_boot; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; echo sys.boot_completed=1 >> "$ROOT/props"; echo 测试 > "$P/skip"; bash "$D/service.sh"
 ok '存档：没生效的原因也记' 'grep -q "本次开机没有生效：测试" "$L/errors.log"'
-pl; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
+pl; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; printf '\001' | dd of="$ROOT/proc/77/mem" bs=1 seek=$((0x401bdfc)) conv=notrunc 2>/dev/null; play 20
 ok '存档：AC3 没改成也记' 'grep -q "系统播放器 AC3：SKIP 内容和预期不同" "$L/errors.log"'
-WITH_NU=1; pl; WITH_NU=; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; play 20
+WITH_NU=1; pl; WITH_NU=; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; play 20
 ok '存档：AC3 正常时不记' '[ ! -e "$L" ]'
 cr; mkdir -p "$L"; seq 1 400 > "$L/errors.log"; state media restarting; crash
 ok '存档：总表有上限' '[ "$(lines)" = 300 ] && tail -n 1 "$L/errors.log" | grep -q 重启'
-svc; L="$ROOT/data/adb/dolby_pjz110_fix/logs"; mkdir -p "$L"; echo x > "$L/errors.log"; bash "$D/uninstall.sh"; settle
-ok '存档：卸载时删除，不碰别的' '[ ! -e "$ROOT/data/adb/dolby_pjz110_fix" ] && [ -e "$ROOT/data/adb/ksu/bin/busybox" ]'
+svc; L="$ROOT/data/adb/dolby_pkx110_fix/logs"; mkdir -p "$L"; echo x > "$L/errors.log"; bash "$D/uninstall.sh"; settle
+ok '存档：卸载时删除，不碰别的' '[ ! -e "$ROOT/data/adb/dolby_pkx110_fix" ] && [ -e "$ROOT/data/adb/ksu/bin/busybox" ]'
 
 # 两个库的补丁
 in_zip() { unzip -p "$ZIP" "$1" 2>/dev/null | sha256sum | cut -d' ' -f1; }
@@ -643,6 +647,12 @@ ac4_diff_ok() {
     END { for (k in want) if (!(k in seen)) bad = 1; exit bad }'
 }
 ok '补丁：AC4 解码器只改了该改的地方' 'ac4_diff_ok'
+effects=system/odm/etc/audio_effects_config.xml
+unzip -p "$ZIP" "$effects" > "$W/pkx-effects.xml"
+ok 'PKX110 音效配置只加入 DAP，原厂空间音频库和其他配置保持原样' 'grep -Fq "path=\"libOplusSpatializerAidl.so\"" "$W/pkx-effects.xml" &&
+  grep -Fq "name=\"dolby_dap_lab\" path=\"libswdapaidl.so\"" "$W/pkx-effects.xml" &&
+  grep -Fq "name=\"dap\" library=\"dolby_dap_lab\" uuid=\"9d4921da-8225-4f29-aefa-39537a04bcaa\"" "$W/pkx-effects.xml" &&
+  sed "/^        <library name=\"dolby_dap_lab\" /d; /^        <effect name=\"dap\" /d" "$W/pkx-effects.xml" | cmp -s "$HERE/stock/odm-audio_effects_config.xml" -'
 _NDK_BIN=${NDK_BIN:-}
 [ -z "$_NDK_BIN" ] && [ -n "$ANDROID_NDK_HOME" ] && _NDK_BIN=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | awk '{print $1}')
 [ -z "$_NDK_BIN" ] && [ -x /f/sdk/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-objdump.exe ] && _NDK_BIN=/f/sdk/android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin
@@ -653,12 +663,12 @@ else
   echo '跳过  补丁：AC4 多声道代码逐条执行（未找到 NDK llvm-objdump 或 python；可设置 NDK_BIN 后另跑 python patch/run_hook_ac4.py）'
 fi
 same=0; diff=
-while IFS=$'	' read -r s _ _; do # 除了两个补过的库和精简过的解码清单，都和原模块一样
+while IFS=$'	' read -r s _ _; do
   if [ "$(in_zip "$s")" = "$(unzip -p "$SRC" "$(orig "$s")" | sha256sum | cut -d' ' -f1)" ]; then same=$((same+1)); else diff="$diff ${s##*/}"; fi
 done < <(unzip -p "$ZIP" files.tsv)
 ok '补丁：其他文件和原模块完全一样' '[ "$(echo $diff | tr " " "
 " | sort | tr "
-" " ")" = "LunarisDolby.apk dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libswdapaidl.so media_codecs_c2_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 44 ]'
+" " ")" = "LunarisDolby.apk audio_effects_config.xml dolbycodecservice libcodec2_soft_ac4dec_dolby.so libdlbdsservice.so libdlbdsservice_dolby.so libdmshal_dolby.so libswdapaidl.so media_codecs_c2_audio.xml vendor.dolby.dms.service " ] && [ "$same" = 43 ]'
 ok '补丁：文件大小没变，登记表对得上' '[ "$(unzip -p "$ZIP" files.tsv | awk -F"	" -v a=$AIDL -v b=$HAL -v c=$AC4 "\$1==a||\$1==b||\$1==c{print \$3}" | sort | tr "
 " " ")" = "337721 348113 3664001 " ]'
 if command -v gcc >/dev/null; then
@@ -675,7 +685,7 @@ fi
 
 # 刷入
 flash() { # 已有 $D 时相当于更新
-  N="$ROOT/data/adb/modules_update/dolby_pjz110_fix"
+  N="$ROOT/data/adb/modules_update/dolby_pkx110_fix"
   mkdir -p "$ROOT/data/adb/modules_update"; cp -R "$ROOT/pkg" "$N"
   printf '#!/bin/bash\nexit 0\n' > "$ROOT/data/adb/ksud"; /usr/bin/chmod +x "$ROOT/data/adb/ksud"
   ( MODPATH="$N" KSU=true; export MODPATH KSU
@@ -688,7 +698,7 @@ rm -rf "$D" "$P"; flash
 ok '首次刷入：成功，不动应用' '[ -e "$N/skip_mount" ] && [ -e "$P/gate.sh" ] && ! grep -q ABORT "$ROOT/flash.log" && [ ! -e "$ROOT/pmlog" ]'
 ok '首次刷入：默认不停用音效中心' 'grep -qx FREEZE_OPLUS=0 "$N/config.conf"'
 ok '首次刷入：AC4 默认输出 7.1.4，IMS 默认原样双声道 + 2 档调音' 'grep -qx AC4_MC=1 "$N/config.conf" && grep -qx AC4_IMS=0 "$N/config.conf" && grep -qx AC4_TUNE=2 "$N/config.conf"'
-ok '首次刷入：启动配置写好了路径' '! grep -q @PREINIT@ "$N/initrc/dolby.rc" && grep -q "$P/gate.sh" "$N/initrc/dolby.rc"'
+ok '首次刷入：启动配置写好了路径' '! grep -q @PREINIT@ "$N/initrc/dolby.rc" && grep -q "$P/gate.sh" "$N/initrc/dolby.rc" && grep -q "$P/start.sh" "$N/initrc/dolby.rc"'
 mv "$N" "$D"; sed -i 's/^FREEZE_OPLUS=.*/FREEZE_OPLUS=1/; s/^FIX_AC3=.*/FIX_AC3=0/; s/^FIX_SPAT=.*/FIX_SPAT=0/; s/^AC4_MC=.*/AC4_MC=0/; s/^AC4_IMS=.*/AC4_IMS=1/; s/^AC4_TUNE=.*/AC4_TUNE=3/; s/^AUDIO_INFO=.*/AUDIO_INFO=0/; s/^SAVE_LOG=.*/SAVE_LOG=0/' "$D/config.conf"; mkdir -p "$D/.runtime"; echo a > "$D/.runtime/app-installed-by-module"; echo a > "$D/.runtime/player.off"
 start_boot; early; pfd; inject; gate
 # 假手机里的文件内容是空白，登记成“已装本模块时的内容”
@@ -701,6 +711,8 @@ rm -rf "$N"; echo changed > "$ROOT/$MAN1"; flash
 ok '系统清单不同：拒绝刷入' 'grep -q "ABORT 系统清单与适配版本不同" "$ROOT/flash.log"'
 rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_nm"; flash; rm -rf "$ROOT/data/adb/modules/dolby_pjz110_nm"
 ok '还装着测试版：拒绝刷入' 'grep -q "ABORT 请先卸载之前的测试版" "$ROOT/flash.log"'
+rm -rf "$N"; mkdir -p "$ROOT/data/adb/modules/dolby_pjz110_fix"; flash
+ok '还装着 PJZ110 版：拒绝刷入' 'grep -q "ABORT 请先卸载 PJZ110 版" "$ROOT/flash.log"'
 echo
 echo "合计：通过 $pass，失败 $fail，用时 $SECONDS 秒"
 [ "$fail" = 0 ]

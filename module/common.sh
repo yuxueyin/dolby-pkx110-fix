@@ -1,13 +1,14 @@
 # 各脚本共用；使用前先设置 M
-ID=dolby_pjz110_fix
+ID=dolby_pkx110_fix
 OLD_ID=mio_dolby_c17_generated
 TEST_ID=dolby_pjz110_nm  # 之前的测试版，服务同名，不能同时装
+UPSTREAM_ID=dolby_pjz110_fix
 BB=/data/adb/ksu/bin/busybox
-NM_DIR=/data/adb/modules/nomount
-NM_MIN=785
+HYBRID_DIR=/data/adb/modules/hybrid_mount
+HYBRID_MIN=602006999
 DOLBY_APP=org.lunaris.dolby
 LOGS=/data/adb/$ID/logs
-BASE_DESC='杜比音效和解码。只用于一加 13（PJZ110）、Android 17，需要 NoMount 2.3.1 或更新。'
+BASE_DESC='杜比音效和解码。适用于 PKX110、Android 17，需要 Hybrid Mount 6.2.6 或更新。'
 
 boot_id() { cat /proc/sys/kernel/random/boot_id; }
 
@@ -27,18 +28,27 @@ pick_preinit_dir() {
     else echo /metadata/ksu/$ID; fi
 }
 
-is_active() { [ -n "$P" ] && [ "$(cat "$P/bound" 2>/dev/null)" = "$(boot_id)" ]; }
+is_prepared() {
+    local boot
+    boot=$(boot_id)
+    [ -n "$P" ] && [ -n "$boot" ] && [ "$(cat "$P/bound" 2>/dev/null)" = "$boot" ]
+}
+
+is_active() {
+    local boot
+    boot=$(boot_id)
+    [ -n "$P" ] && [ -n "$boot" ] && [ "$(cat "$P/ready" 2>/dev/null)" = "$boot" ]
+}
 
 # 没问题时不输出；有问题时输出原因
-nomount_problem() {
+hybrid_problem() {
     local code
-    [ "$(readlink -f /data/adb/metamodule)" = "$NM_DIR" ] || { echo '当前元模块不是 NoMount'; return; }
-    [ ! -e "$NM_DIR/disable" ] && [ ! -e "$NM_DIR/remove" ] || { echo 'NoMount 已停用'; return; }
-    [ ! -e /data/adb/nomount/disable ] || { echo 'NoMount 的保护已触发'; return; }
-    code=$(sed -n 's/^versionCode=//p' "$NM_DIR/module.prop" | head -n 1)
-    case "$code" in ''|*[!0-9]*) echo '读不到 NoMount 版本'; return ;; esac
-    [ "$code" -ge "$NM_MIN" ] || { echo 'NoMount 版本低于 2.3.1'; return; }
-    "$NM_DIR/bin/nm" version >/dev/null 2>&1 || { echo 'NoMount 驱动没有响应'; return; }
+    [ "$(readlink -f /data/adb/metamodule)" = "$HYBRID_DIR" ] || { echo '当前元模块不是 Hybrid Mount'; return; }
+    [ ! -e "$HYBRID_DIR/disable" ] && [ ! -e "$HYBRID_DIR/remove" ] || { echo 'Hybrid Mount 已停用'; return; }
+    code=$(sed -n 's/^versionCode=//p' "$HYBRID_DIR/module.prop" | head -n 1)
+    case "$code" in ''|*[!0-9]*) echo '读不到 Hybrid Mount 版本'; return ;; esac
+    [ "$code" -ge "$HYBRID_MIN" ] || { echo 'Hybrid Mount 版本低于 6.2.6'; return; }
+    [ -x "$HYBRID_DIR/hybrid-mount" ] || { echo 'Hybrid Mount 程序不可执行'; return; }
 }
 
 # 读配置，只认 0 和 1
