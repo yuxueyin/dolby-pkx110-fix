@@ -1,14 +1,29 @@
 # 杜比全景+解码器（PKX110 / Hybrid Mount 版）
 
-[![CI](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/ci.yml)
-[![Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/Andrea-lyz/dolby-pjz110-fix/actions/workflows/release.yml)
+[![CI](https://github.com/yuxueyin/dolby-pkx110-fix/actions/workflows/ci.yml/badge.svg)](https://github.com/yuxueyin/dolby-pkx110-fix/actions/workflows/ci.yml)
+[![Release](https://github.com/yuxueyin/dolby-pkx110-fix/actions/workflows/release.yml/badge.svg)](https://github.com/yuxueyin/dolby-pkx110-fix/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-此分支适配 **PKX110_17.0.1.201(CN01) · Android 17（SDK 37）· KernelSU（支持 initrc）· Hybrid Mount 6.2.6**。基于上游 PJZ110 版 v1.3.3 和科比原模块。
+本仓库适配 **PKX110_17.0.1.201(CN01) · Android 17（SDK 37）· KernelSU（支持 initrc）· Hybrid Mount 6.2.6**。基于科比原模块和 Andrea-lyz 的 PJZ110 v1.3.3。 [上游源码](https://github.com/Andrea-lyz/dolby-pjz110-fix/tree/v1.3.3)
 
 模块 ID 为 `dolby_pkx110_fix`，版本沿用 `1.3.3`（`versionCode 127`）。适配保留原厂 OPLUS 空间音频库和 Dolby Vision 配置，仅向原厂音效 XML 增加杜比 DAP。
 
-> **免责声明与版权说明**：本仓库 Git 源码树仅包含原创的补丁代码、脚本、测试工具与文档，**不包含**签名私钥及 OEM 系统库；科比原模块底包另附于 [upstream-base Release](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base) 供本地复现构建使用，版权归原作者及杜比/OEM 厂商所有。
+Git 源码树保存补丁、脚本和测试。Release ZIP 含模块运行时所需的杜比和 OEM 文件，版权归原作者及厂商所有。复现构建使用科比原模块底包及对应 ROM 的文件。 [原模块底包](https://github.com/Andrea-lyz/dolby-pjz110-fix/releases/tag/upstream-base)
+
+## 下载、安装与更新
+
+从 [PKX110 v1.3.3 Release](https://github.com/yuxueyin/dolby-pkx110-fix/releases/tag/pkx110-v1.3.3) 下载模块 ZIP 和 SHA-256 校验文件，在 KernelSU 中从本地安装并重启。等约两分钟，模块「操作」页应显示已加载 53 个文件，稳定检查应显示 `STABLE`。
+
+同一 ROM 更新时，在 KernelSU 选择新版 ZIP 覆盖安装。OTA 后模块会按 ROM 指纹停用，等对应系统版本完成适配再安装。 [更新和适配指南](docs/updates.md)
+
+## PKX110 真机结果
+
+| 项目 | 结果 |
+| --- | --- |
+| 刷入、重启与服务 | Hybrid Mount 加载 53 个文件，两份 VINTF 校验通过，杜比服务及 App 正常启动，稳定检查为 `STABLE` |
+| AC-3 与 E-AC-3 | 合成样本均由对应杜比解码器输出 48 kHz 双声道 PCM |
+| AC-4 | 系统已注册 `c2.dolby.ac4.decoder`。PKX110 的 A-JOC 7.1.4 真机播放待验收 |
+| 耳机头部追踪 | OnePlus Buds V 蓝牙播放时，系统没有登记头追传感器，约 22 秒内收到 0 帧姿态。需用支持头追的耳机复测 |
 
 ---
 
@@ -170,10 +185,10 @@ bash tests/simulate.sh        # 全套模拟刷机与开机保护测试
 
 ## 使用 GitHub Actions 自动发布 Release
 
-推送 `v*` 标签（如 `git tag v1.3.3 && git push origin v1.3.3`）或在 Actions 页面手动触发 **Release** 即可自动创建 GitHub Release 并附带 `CHANGELOG.md` 对应章节和 `SHA256SUMS.txt`：
+PKX110 真机验证包使用 `pkx110-v<版本>` 标签，在 GitHub Releases 上传已验证的 ZIP 和校验文件。需要用 Actions 构建时，可手动触发 **Release** 并填写待发布的 PKX110 标签。工作流同时保留上游的 `v*` 标签触发规则。
 
-- **默认模式（不配 Secrets）**：自动验证全部开源补丁与单测，并发布 `dolby-pjz110-fix-patches-<tag>.tar.gz`；完整模块包可手动附到 Release 页面。
-- **全自动打包模式（可选 Secrets）**：在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证与签名后，Actions 会拉取并校验构建输入，运行回归测试，再发布 `dolby_pkx110_fix-<version>.zip`。私有仓的 Release 同时需要带上 `odm-audio_effects_config.xml`。
+- 未配置构建输入时，工作流编译开源补丁、运行单测并发布补丁归档。完整模块 ZIP 可在本地验证后附到 Release。
+- 在仓库 `Settings → Secrets and variables → Actions` 配置私有底包访问凭证和现有杜比 App 签名后，工作流可校验输入、运行回归并生成 `dolby_pkx110_fix-<version>.zip`。私有资产 Release 同时需要 `odm-audio_effects_config.xml`。
   - **推荐（私有资产仓库）**：
     - `ASSETS_TOKEN`：仅对私有资产仓（默认 `<owner>/<repo>-assets`、标签 `base-v1`）有 `Contents: Read-only` 权限的 Fine-grained PAT
     - `APK_KEYSTORE_B64`：`base64` 编码的 PKCS12 签名密钥库（可选配 `APK_KEYSTORE_PASS` / `APK_KEY_ALIAS`）
