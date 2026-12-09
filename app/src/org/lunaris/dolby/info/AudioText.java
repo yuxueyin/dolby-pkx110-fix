@@ -7,7 +7,7 @@ import java.util.List;
 public final class AudioText {
     AudioText() {}
 
-    /** 正在放的文件本身的信息；在线播放时没有。 */
+    /** 播放源的音轨信息，来自文件或系统提取器。 */
     public static final class Source {
         public String kind;
         public int channels, rate, bits;
@@ -24,6 +24,26 @@ public final class AudioText {
         if (src != null || !noObjects || codec == null || !"AC4".equals(AudioNames.codecKind(codec))) return src;
         Source s = new Source();
         s.kind = "AC4 IMS";
+        return s;
+    }
+
+    /** 选与播放路径相符的来源。两条记录的格式和采样参数一致时，用提取器补齐码率。 */
+    public static Source playbackSource(Source file, Source extractor, String codec, int trackFormat) {
+        String used = codec != null ? AudioNames.codecKind(codec) : AudioNames.compressed(trackFormat);
+        if (extractor != null && used != null && !same(used, extractor.kind)) extractor = null;
+        if (file == null || used != null && !same(used, file.kind)) return extractor;
+        if (file.bitrate > 0 || extractor == null || extractor.bitrate <= 0) return file;
+        if (file.kind == null || !file.kind.equals(extractor.kind)
+                || file.rate <= 0 || file.rate != extractor.rate
+                || file.channels <= 0 || file.channels != extractor.channels) return file;
+        Source s = new Source();
+        s.kind = file.kind;
+        s.channels = file.channels;
+        s.rate = file.rate;
+        s.bits = file.bits;
+        s.objects = file.objects;
+        s.bitrate = extractor.bitrate;
+        s.average = extractor.average;
         return s;
     }
 
@@ -66,7 +86,7 @@ public final class AudioText {
             by = "应用自己解码";
         } else {
             kind = null;
-            by = "应用自己解码，读不到原格式";
+            by = AudioNames.pcmSampleBits(p.format) > 0 ? "应用输出 PCM" : "未知";
         }
         String ch = AudioNames.channels(p.mask);
         int chN = AudioDump.channels(p.mask);
@@ -104,7 +124,8 @@ public final class AudioText {
 
         String br = src != null ? AudioNames.kbps(src.bitrate) : null;
         if (br != null && src.average) br = "约 " + br;
-        t.lines.add("码率：" + (br != null ? br : src == null ? "读不到（多为在线播放）" : "文件里没有写"));
+        String pcm = p.rate > 0 ? AudioNames.kbps((long) p.rate * chN * AudioNames.pcmSampleBits(p.format)) : null;
+        t.lines.add(br != null ? "码率：" + br : pcm != null ? "PCM 流速：" + pcm : "码率：源未知");
 
         StringBuilder b = new StringBuilder("位深：");
         // 无损文件：文件 → 播放 → 输出；有损格式的文件没有位深，只写播放和输出

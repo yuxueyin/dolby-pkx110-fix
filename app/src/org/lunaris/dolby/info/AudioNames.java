@@ -109,6 +109,17 @@ public final class AudioNames {
         return s + "kHz";
     }
 
+    /** AudioFlinger 的 PCM 容器宽度。8.24 的有效位深为 24，但每个样本占 4 字节。 */
+    static int pcmSampleBits(int format) {
+        switch (format) {
+            case 1: return 16;
+            case 2: return 8;
+            case 3: case 4: case 5: return 32;
+            case 6: return 24;
+            default: return 0;
+        }
+    }
+
     public static String kbps(long bps) {
         if (bps <= 0) return null;
         return (bps + 500) / 1000 + " kbps";

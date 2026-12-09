@@ -235,7 +235,7 @@ public final class AudioDump {
                 mine = m.group(2).equals("active") && (byApp || viaPlayer && pid == system);
                 continue;
             }
-            if (!mine || !line.contains("track {")) continue;
+            if (!mine || !line.contains("track {") || !line.trim().endsWith("} : active")) continue;
             m = EX_MIME.matcher(line);
             if (!m.find() || !m.group(1).startsWith("audio/")) continue;
             AudioText.Source s = new AudioText.Source();

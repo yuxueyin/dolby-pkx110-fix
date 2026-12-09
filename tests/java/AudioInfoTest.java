@@ -68,7 +68,15 @@ public class AudioInfoTest {
         AudioText t = AudioText.of(p, "c2.dolby.eac3.decoder.eac3-joc", null, "蓝牙耳机", "LDAC 24bit/96kHz", "2", true, "播放器");
         eq("标题", t.title, "E-AC3 JOC · 12 声道 · 48kHz");
         eq("声道行", t.lines.get(2), "声道：12（7.1.4） → 空间音频 → 2");
-        eq("码率行", t.lines.get(3), "码率：读不到（多为在线播放）");
+        eq("系统解码后只有 PCM 参数", t.lines.get(3), "PCM 流速：18432 kbps");
+        AudioDump.Playing qq = one(thread("AudioOut_25", 0, "MIXER", "48000", "0x6", "0x00000003", "0x2", true, track(100, 10390, "00000001", "00000003", 44100, 1, "-26")));
+        AudioText qqText = AudioText.of(qq, null, null, "手机扬声器", null, "0", true, "QQ音乐");
+        eq("只收到 PCM 时的解码器行", qqText.lines.get(1), "解码器：应用输出 PCM");
+        eq("PCM 流速用播放音轨的采样率和样本宽度", qqText.lines.get(3), "PCM 流速：1411 kbps");
+        qq.format = 4;
+        eq("8.24 PCM 按 32 位容器计算流速", AudioText.of(qq, null, null, "手机扬声器", null, "0", true, "QQ音乐").lines.get(3), "PCM 流速：2822 kbps");
+        qq.format = 6;
+        eq("紧凑 24 位 PCM 流速", AudioText.of(qq, null, null, "手机扬声器", null, "0", true, "QQ音乐").lines.get(3), "PCM 流速：2117 kbps");
         // 1b. 双声道 AC4 从空间音频的输出经过，但没被处理（真机 2026-12-03：标记 1，系统的活动数 0）
         p = one(thread("AudioOut_CD", 7, "SPATIALIZER", "192000", "0x6", "0x00000003", "0x80", false, track(29607, 10678, "00000001", "00000003", 48000, 1, "-1.5")));
         t = AudioText.of(p, "c2.dolby.ac4.decoder", null, "蓝牙耳机", "LHDC V5 24bit/192kHz", "1", true, "播放器");
@@ -190,7 +198,7 @@ public class AudioInfoTest {
         eq("杜比关", t.lines.get(6), "处理：杜比关");
         // 4. 文件格式和在用的解码器对不上，就不采用
         t = AudioText.of(p, "c2.android.aac.decoder", s, "手机扬声器", null, "0", true, null);
-        eq("对不上不采用", t.lines.get(3), "码率：读不到（多为在线播放）");
+        eq("对不上不采用文件码率", t.lines.get(3), "PCM 流速：6144 kbps");
         // 5. 5.1 混成双声道，直通
         p = one(thread("AudioOut_2D", 0, "MIXER", "48000", "0x1", "0x00000003", "0x2", false, track(5, 6, "00000001", "0000003F", 48000, 1, "0")));
         t = AudioText.of(p, "c2.dolby.eac3.decoder.eac3", null, "手机扬声器", null, "0", true, null);
@@ -216,6 +224,23 @@ public class AudioInfoTest {
         s = AudioDump.extractor(ex, 999);
         eq("拆文件", s.kind + s.rate + s.bits, "FLAC9600024");
         eq("拆文件没有别人的", AudioDump.extractor(ex.replace("3588: active", "77: active"), 999), null);
+        String activeAudio = "mediaserver 3588\nQQ extractor, pid 100: active\n"
+            + "    track {mime: (char*) audio/flac, brte: (int32_t) 980000} : deleted\n"
+            + "    track {mime: (char*) audio/mpeg, srte: (int32_t) 44100, #chn: (int32_t) 2, brte: (int32_t) 320000} : active\n";
+        AudioText.Source live = AudioDump.extractor(activeAudio, 100, false);
+        eq("跳过已释放的音轨", live.kind, "MP3");
+        eq("源音轨码率优先", AudioText.of(qq, null, live, "手机扬声器", null, "0", true, "QQ音乐").lines.get(3), "码率：320 kbps");
+        eq("别的应用不能借用音轨码率", AudioDump.extractor(activeAudio, 200, false), null);
+        AudioText.Source local = new AudioText.Source();
+        local.kind = "MP3"; local.rate = 44100; local.channels = 2;
+        eq("同格式、同采样参数可补码率", AudioText.playbackSource(local, live, null, qq.format).bitrate, 320000L);
+        eq("补码率不改写文件信息缓存", local.bitrate, 0L);
+        local.rate = 48000;
+        eq("采样率不同不混用码率", AudioText.playbackSource(local, live, null, qq.format).bitrate, 0L);
+        local.kind = "FLAC";
+        eq("原格式冲突时采用与系统解码器相符的音轨", AudioText.playbackSource(local, live, "c2.android.mp3.decoder", qq.format).kind, "MP3");
+        AudioDump.Playing directAc3 = one(thread("AudioOut_3D", 1, "DIRECT", "48000", "0x9000000", "0x00000003", "0x400", false, track(5, 6, "09000000", "0000003F", 48000, 1, "0")));
+        eq("压缩直通无法用 PCM 参数计算码率", AudioText.of(directAc3, null, null, "HDMI", null, "0", true, null).lines.get(3), "码率：源未知");
         // 10. 挑文件
         List<AudioFiles.Entry> n1 = AudioFiles.parse("100 20 5 1000 10\n100 21 6 2000 0\n"), n2 = AudioFiles.parse("100 20 5 1000 400\n100 21 6 2000 0\n");
         eq("两个都没动：不猜", AudioFiles.pick(n1, n1, null, 100), null);

@@ -273,7 +273,8 @@ public final class AudioInfo {
         btDevice = p.devices;
         findFile(p);
         boolean dolby = DolbyStateStore.INSTANCE.isEnabled(ctx);
-        show(AudioText.of(p, codec, AudioText.orDecoderIms(source != null ? source : remote, codec, ac4Ims), device(p.devices), bt, spat(), dolby, appName,
+        AudioText.Source playbackSource = AudioText.playbackSource(source, remote, codec, p.format);
+        show(AudioText.of(p, codec, AudioText.orDecoderIms(playbackSource, codec, ac4Ims), device(p.devices), bt, spat(), dolby, appName,
                 dolby ? profileName(DolbyStateStore.INSTANCE.currentProfile(ctx)) : null));
         failures = 0;
         hideKeepAlive();
